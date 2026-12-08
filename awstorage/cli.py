@@ -1238,6 +1238,224 @@ def self_test() -> int:
     return 0
 
 
+def _cmd_prospect(a) -> int:
+    from .prospect import (
+        make_openai_completer,
+        prospect_catalogs,
+        prospect_path,
+        render_triage_markdown,
+    )
+
+    complete = None
+    model_label = a.llm_model or "local-llm"
+    if a.llm_url:
+        complete = make_openai_completer(
+            a.llm_url,
+            model_label,
+            api_key=os.environ.get("AWSTORAGE_LLM_API_KEY", ""),
+            verify_ssl=not bool(a.insecure_local_tls),
+        )
+
+    mounts = [m.strip() for m in (a.active_mount or []) if m and m.strip()]
+    if a.target_path:
+        min_gb = 0.05 if a.min_gb is None else float(a.min_gb)
+        rep = prospect_path(
+            a.target_path,
+            node=a.node or whoami(),
+            depth=a.depth,
+            budget_s=a.budget,
+            top=a.top,
+            min_gb=min_gb,
+            complete=complete,
+            model_label=model_label,
+            catalog_path=a.persist_to,
+        )
+    else:
+        cats = list(a.catalog or [])
+        if not cats:
+            print("prospect requires a target path or at least one --catalog", file=sys.stderr)
+            return 2
+        min_gb = 1.0 if a.min_gb is None else float(a.min_gb)
+        rep = prospect_catalogs(
+            cats,
+            node=a.node,
+            root=a.root,
+            top=a.top,
+            min_gb=min_gb,
+            max_depth=a.depth,
+            inspect_fs=not bool(a.no_inspect_fs),
+            active_mounts=mounts,
+            complete=complete,
+            model_label=model_label,
+            persist_to=a.persist_to,
+        )
+
+    md = render_triage_markdown(rep)
+    if a.out:
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.out).write_text(
+            json.dumps(rep, indent=2) if a.out.endswith(".json") else md,
+            encoding="utf-8",
+        )
+    if a.json:
+        print(json.dumps(rep, indent=2))
+    else:
+        print(md)
+    return 0 if rep.get("ok") else 1
+
+
+def _cmd_ontology_sync(a) -> int:
+    from .ontology import extract_storage_dataset, render_ossie_yaml, sync_to_postgres
+
+    if a.export_ossie:
+        op = Path(a.export_ossie)
+        op.parent.mkdir(parents=True, exist_ok=True)
+        op.write_text(render_ossie_yaml(), encoding="utf-8")
+
+    cats = list(a.catalog or [])
+    if not cats and not a.export_ossie:
+        print("ontology-sync requires --catalog and/or --export-ossie", file=sys.stderr)
+        return 2
+
+    res: dict = {"ok": True, "ossie_exported": a.export_ossie or None}
+    if cats:
+        ds = extract_storage_dataset(
+            cats,
+            files_db_paths=list(a.files_db or []),
+            triage_db_path=a.triage_db,
+            min_tree_mb=a.min_mb,
+            include_local_volumes=not bool(a.no_volumes),
+        )
+        sync_res = sync_to_postgres(
+            ds,
+            pg_dsn=a.pg_dsn or os.environ.get("AWSTORAGE_ONTOLOGY_PG_DSN"),
+            podman_container=a.podman_container,
+            pg_user=a.pg_user,
+            pg_db=a.pg_db,
+            dry_run=bool(a.dry_run),
+        )
+        res.update(sync_res)
+    if a.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(json.dumps(res))
+    return 0 if res.get("ok") else 1
+
+
+def _cmd_fleet_sync(a) -> int:
+    from .fleet_sync import (
+        load_triage_report,
+        search_nexus_storage,
+        sync_triage_to_nexus,
+        sync_triage_to_strata,
+    )
+
+    key = os.environ.get("AWSTORAGE_STRATA_KEY") or os.environ.get("AITHER_INTERNAL_SECRET") or ""
+    if a.key_file and Path(a.key_file).is_file():
+        key = Path(a.key_file).read_text(encoding="utf-8").strip()
+
+    if a.query:
+        res = search_nexus_storage(
+            a.query,
+            nexus_url=a.nexus_url,
+            internal_key=key,
+            collection=a.collection,
+            limit=a.limit,
+        )
+        print(json.dumps(res, indent=2) if a.json else json.dumps(res))
+        return 0 if res.get("ok") else 1
+
+    src = a.triage_source
+    if not src:
+        print("fleet-sync requires --triage-source (JSON or semantic_triage DB) or --query", file=sys.stderr)
+        return 2
+    rep = load_triage_report(src)
+    out: dict = {"ok": True}
+    if not a.skip_strata:
+        s_res = sync_triage_to_strata(
+            rep,
+            strata_url=a.strata_url,
+            internal_key=key,
+            write_manifest=not bool(a.no_manifest),
+            tier=a.tier,
+        )
+        out["strata"] = s_res
+        if not s_res.get("ok"):
+            out["ok"] = False
+    if not a.skip_nexus:
+        n_res = sync_triage_to_nexus(
+            rep,
+            nexus_url=a.nexus_url,
+            internal_key=key,
+            collection=a.collection,
+        )
+        out["nexus"] = n_res
+        if not n_res.get("ok"):
+            out["ok"] = False
+    print(json.dumps(out, indent=2) if a.json else json.dumps(out))
+    return 0 if out.get("ok") else 1
+
+
+def _add_prospect_parsers(sub) -> None:
+    pr = sub.add_parser(
+        "prospect",
+        help="AI + context semantic filesystem triage (finds noise, bloat & stale important files)",
+    )
+    pr.add_argument("target_path", nargs="?", help="directory or drive to scan+triage directly")
+    pr.add_argument("--catalog", action="append", help="existing catalog/inventory SQLite DB (repeatable)")
+    pr.add_argument("--node", help="filter or label node id")
+    pr.add_argument("--root", help="filter root prefix (e.g. D:/)")
+    pr.add_argument("--depth", type=int, default=2)
+    pr.add_argument("--budget", type=float, default=120.0)
+    pr.add_argument("--top", type=int, default=25)
+    pr.add_argument("--min-gb", type=float, default=None, help="minimum folder size in GB (default: 0.05 for direct path, 1.0 for catalog)")
+    pr.add_argument("--no-inspect-fs", action="store_true")
+    pr.add_argument("--active-mount", action="append", help="live mount path to protect as active_deploy_root")
+    pr.add_argument("--llm-url", help="OpenAI-compatible local LLM endpoint (e.g. http://127.0.0.1:11434/v1)")
+    pr.add_argument("--llm-model", default="qwen3:8b", help="model name for --llm-url (default: qwen3:8b)")
+    pr.add_argument("--insecure-local-tls", action="store_true")
+    pr.add_argument("--persist-to", help="SQLite DB path to persist semantic_triage rows")
+    pr.add_argument("--out", help="write Markdown (.md) or JSON (.json) report to this file")
+    pr.add_argument("--json", action="store_true")
+    pr.set_defaults(fn=_cmd_prospect)
+
+    osync = sub.add_parser(
+        "ontology-sync",
+        help="sync awstorage catalogs + semantic triage into Postgres storage_ontology & export Ossie YAML",
+    )
+    osync.add_argument("--catalog", action="append", help="catalog/inventory SQLite DB (repeatable)")
+    osync.add_argument("--files-db", action="append", help="files.db SQLite path for dupe_groups (repeatable)")
+    osync.add_argument("--triage-db", help="optional SQLite DB holding semantic_triage verdicts")
+    osync.add_argument("--min-mb", type=float, default=50.0)
+    osync.add_argument("--no-volumes", action="store_true")
+    osync.add_argument("--pg-dsn", help="Postgres DSN (or $AWSTORAGE_ONTOLOGY_PG_DSN)")
+    osync.add_argument("--podman-container", default="auto-ontology-postgres")
+    osync.add_argument("--pg-user", default="auto_ontology")
+    osync.add_argument("--pg-db", default="auto_ontology")
+    osync.add_argument("--export-ossie", help="write Apache Ossie YAML model to this path")
+    osync.add_argument("--dry-run", action="store_true")
+    osync.add_argument("--json", action="store_true")
+    osync.set_defaults(fn=_cmd_ontology_sync)
+
+    fs = sub.add_parser(
+        "fleet-sync",
+        help="sync Storage Prospector triage into AitherStrata (audit + cold manifest) and AitherNexus (vector RAG)",
+    )
+    fs.add_argument("--triage-source", help="path to semantic_triage.db or prospect JSON report")
+    fs.add_argument("--strata-url", default=os.environ.get("AITHERSTRATA_URL", "https://127.0.0.1:8136"))
+    fs.add_argument("--nexus-url", default=os.environ.get("AITHERNEXUS_URL", "http://127.0.0.1:8122"))
+    fs.add_argument("--key-file", help="mode-600 file containing AITHER_INTERNAL_SECRET (never passed on argv)")
+    fs.add_argument("--tier", default="warm", choices=["hot", "warm", "cold"])
+    fs.add_argument("--collection", default="storage_prospector")
+    fs.add_argument("--no-manifest", action="store_true")
+    fs.add_argument("--skip-strata", action="store_true")
+    fs.add_argument("--skip-nexus", action="store_true")
+    fs.add_argument("--query", help="semantic search query against AitherNexus storage_prospector collection")
+    fs.add_argument("--limit", type=int, default=8)
+    fs.add_argument("--json", action="store_true")
+    fs.set_defaults(fn=_cmd_fleet_sync)
+
+
 def main(argv: list[str] | None = None) -> int:
     # GENERATED doctor intercept (gen_aw_doctor.py) -- do not edit
     _dv = locals().get("argv")
@@ -1443,6 +1661,7 @@ def main(argv: list[str] | None = None) -> int:
     hv.set_defaults(fn=_cmd_harvest)
 
     _add_relocate_parser(sub)
+    _add_prospect_parsers(sub)
     from .cli_suggest import add_parsers
     add_parsers(sub)
     from .offload import add_parsers as add_offload_parsers

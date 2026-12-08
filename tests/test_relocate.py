@@ -670,3 +670,51 @@ def test_reapply_returns_the_recorded_results_exit_code(env):
     again = _apply(env, plan, runner, {"C:": 300, "D:": 400})
     assert again["exit_code"] == 1 and "already recorded" in again["note"]
     assert len(runner.calls) == 2  # not re-applied
+
+
+# ── the open-handle probe is bounded and shared ──────────────────────────────
+
+
+@pytest.fixture
+def fresh_handle_snapshot(monkeypatch):
+    monkeypatch.setattr(rl, "_handle_snapshot", {"at": None, "paths": None})
+
+
+def test_handle_probe_walks_once_for_many_sources(monkeypatch, fresh_handle_snapshot):
+    walks = []
+
+    def snap(budget_s):
+        walks.append(budget_s)
+        return [os.path.normcase(os.path.abspath("/x/a/f.bin")),
+                os.path.normcase(os.path.abspath("/x/ab/g.bin"))]
+
+    monkeypatch.setattr(rl, "_snapshot_open_files", snap)
+    assert rl.open_handles("/x/a") == 1  # /x/ab is not under /x/a
+    assert rl.open_handles("/x/ab") == 1
+    assert rl.open_handles("/y") == 0
+    assert len(walks) == 1
+
+
+def test_handle_probe_out_of_budget_is_unknown_not_zero(monkeypatch, fresh_handle_snapshot):
+    import threading
+    import types
+
+    gate = threading.Event()
+
+    class SlowProc:
+        def open_files(self):
+            gate.wait(5)
+            return []
+
+    fake = types.SimpleNamespace(process_iter=lambda: [SlowProc()])
+    monkeypatch.setitem(__import__("sys").modules, "psutil", fake)
+    try:
+        assert rl._snapshot_open_files(0.05) is None
+    finally:
+        gate.set()
+    monkeypatch.setattr(rl, "HANDLE_PROBE_BUDGET_S", 0.05)
+    gate.clear()
+    try:
+        assert rl.open_handles("/x/a") is None
+    finally:
+        gate.set()

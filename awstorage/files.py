@@ -304,12 +304,34 @@ def default_catalog_path() -> Path:
     return Path(env) if env else Path.home() / ".aither" / "awstorage" / "catalog.db"
 
 
+#: A one-line file next to the catalog naming where its files.db was moved. Read on every
+#: call, so a long-lived process (awrise, awnode) started before AWSTORAGE_FILES_DB was set
+#: still follows the move instead of re-creating an empty index on the old drive. Written
+#: 2026-12-03 (#20034): a 13.9 GB files.db kept C: under its 40 GiB floor for two months.
+INDEX_POINTER = "files.db.location"
+
+
+def relocated_index(sibling: Path) -> Path | None:
+    """The path a ``files.db.location`` pointer beside `sibling` names, or None.
+
+    Blank, relative or unreadable pointers are ignored (None), so a bad pointer falls back
+    to the sibling instead of opening an index somewhere unintended."""
+    try:
+        text = (sibling.parent / INDEX_POINTER).read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    target = Path(os.path.expanduser(text.splitlines()[0].strip())) if text else None
+    return target if target is not None and target.is_absolute() else None
+
+
 def default_index_path(catalog: str | os.PathLike | None = None) -> Path:
-    """files.db, the sibling of the catalog."""
+    """files.db: AWSTORAGE_FILES_DB (no explicit catalog), else the path a
+    ``files.db.location`` pointer beside the catalog names, else the catalog's sibling."""
     env = os.environ.get("AWSTORAGE_FILES_DB")
     if env and catalog is None:
         return Path(env)
-    return Path(catalog or default_catalog_path()).with_name("files.db")
+    sibling = Path(catalog or default_catalog_path()).with_name("files.db")
+    return relocated_index(sibling) or sibling
 
 
 # ---------------------------------------------------------------------------
@@ -1735,7 +1757,7 @@ def local_roots(db: sqlite3.Connection, node: str, tenant: str = PLATFORM_TENANT
 # ingest (Genesis side)
 # ---------------------------------------------------------------------------
 
-class ResyncRequired(Exception):
+class ResyncRequired(Exception):  # noqa: N818 -- public name, Genesis storage router
     """The node's since_seq does not continue what this index holds (HTTP 409)."""
 
     def __init__(self, last_seq: int) -> None:
@@ -1743,7 +1765,7 @@ class ResyncRequired(Exception):
         self.last_seq = last_seq
 
 
-class BadPush(ValueError):
+class BadPush(ValueError):  # noqa: N818 -- public name, Genesis storage router
     """The push body is malformed (HTTP 422)."""
 
 
@@ -2422,8 +2444,10 @@ def nodes_status(db: sqlite3.Connection, *, tenant: str | None,
         if (r[0], r[1]) in out:
             try:
                 out[(r[0], r[1])]["volumes"] = json.loads(r[2])
-            except ValueError:
-                pass
+            except ValueError as exc:
+                # A corrupt volumes cell keeps the node listed with no volumes, said once.
+                logger.warning("node_volumes for %s/%s is not JSON (%s); volumes empty",
+                               r[0], r[1], exc)
     for n in out.values():
         newest = n["last_push_at"] or max((x["scanned_at"] or "" for x in n["roots"]),
                                           default="")

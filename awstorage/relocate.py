@@ -437,30 +437,70 @@ def default_free_space(drive: str) -> int:
     return int(shutil.disk_usage(drive + "\\").free)
 
 
-def open_handles(path: str) -> Optional[int]:
-    """Open file handles under `path` across the processes psutil can see; None when
-    psutil is absent or the probe itself failed (unknown is not zero)."""
+# The handle probe walks every process's open files. On a loaded Windows host that walk
+# took > 40 min for a 4-source plan (2026-12-05, card d-khz6): psutil.open_files() is
+# slow per process and the probe ran it once PER SOURCE with no bound. It now takes ONE
+# snapshot, shared by every source for HANDLE_SNAPSHOT_TTL_S, inside a hard budget; a
+# probe that runs out of budget answers None (unknown), never 0.
+HANDLE_PROBE_BUDGET_S = float(os.environ.get("AWSTORAGE_HANDLE_PROBE_BUDGET_S", "180"))
+HANDLE_SNAPSHOT_TTL_S = 60.0
+_handle_snapshot: Dict[str, Any] = {"at": None, "paths": None}
+
+
+def _snapshot_open_files(budget_s: float) -> Optional[List[str]]:
+    """normcased paths of every open file psutil can see, or None when psutil is absent,
+    the walk failed, or it did not finish inside `budget_s` (the walker is a daemon
+    thread, so an unfinished walk never holds the process open)."""
     try:
         import psutil  # type: ignore[import-not-found]
     except ImportError:
         return None
+    import threading
+
+    out: Dict[str, Any] = {"paths": None}
+
+    def walk() -> None:
+        paths: List[str] = []
+        try:
+            for proc in psutil.process_iter():
+                try:
+                    files = proc.open_files()
+                except Exception:  # noqa: BLE001 -- access denied / gone: best effort
+                    continue
+                paths += [os.path.normcase(str(getattr(f, "path", ""))) for f in files]
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("open-handle probe failed: %s", exc)
+            return
+        out["paths"] = paths
+
+    t = threading.Thread(target=walk, name="awstorage-handle-probe", daemon=True)
+    t.start()
+    t.join(max(0.0, budget_s))
+    if t.is_alive():
+        logger.warning("open-handle probe did not finish in %.0f s; handles unknown"
+                       " (AWSTORAGE_HANDLE_PROBE_BUDGET_S)", budget_s)
+        return None
+    return out["paths"]
+
+
+def count_handles_under(path: str, open_paths: Sequence[str]) -> int:
     root = os.path.normcase(os.path.abspath(path))
     prefix = root.rstrip("\\/") + os.sep
-    n = 0
-    try:
-        for proc in psutil.process_iter():
-            try:
-                files = proc.open_files()
-            except Exception:  # noqa: BLE001 -- access denied / gone: best effort
-                continue
-            for f in files:
-                p = os.path.normcase(str(getattr(f, "path", "")))
-                if p == root or p.startswith(prefix):
-                    n += 1
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("open-handle probe failed for %s: %s", path, exc)
+    return sum(1 for p in open_paths if p == root or p.startswith(prefix))
+
+
+def open_handles(path: str) -> Optional[int]:
+    """Open file handles under `path` across the processes psutil can see; None when
+    psutil is absent, the probe failed or ran out of budget (unknown is not zero)."""
+    now = time.monotonic()
+    at = _handle_snapshot["at"]
+    if at is None or now - at > HANDLE_SNAPSHOT_TTL_S:
+        _handle_snapshot["paths"] = _snapshot_open_files(HANDLE_PROBE_BUDGET_S)
+        _handle_snapshot["at"] = time.monotonic()
+    paths = _handle_snapshot["paths"]
+    if paths is None:
         return None
-    return n
+    return count_handles_under(path, paths)
 
 
 # ── plan ──────────────────────────────────────────────────────────────────────

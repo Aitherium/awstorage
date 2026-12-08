@@ -114,7 +114,7 @@ _PSEUDO_FS = frozenset({
     "proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "cgroup", "cgroup2", "securityfs",
     "pstore", "debugfs", "tracefs", "configfs", "fusectl", "mqueue", "hugetlbfs", "bpf",
     "autofs", "binfmt_misc", "overlay", "squashfs", "nsfs", "ramfs", "rpc_pipefs",
-    "efivarfs", "selinuxfs", "devfs", "nullfs",
+    "efivarfs", "selinuxfs", "devfs", "nullfs", "rootfs",
 })
 _NETWORK_FS = frozenset({"nfs", "nfs4", "cifs", "smb3", "9p", "drvfs", "fuse.sshfs"})
 
@@ -154,6 +154,7 @@ def _windows_volumes() -> list[dict]:
 
 
 def _posix_volumes(mounts_text: str | None = None) -> list[dict]:
+    live_probe = mounts_text is None
     if mounts_text is None:
         try:
             mounts_text = Path("/proc/mounts").read_text(encoding="utf-8")
@@ -166,6 +167,8 @@ def _posix_volumes(mounts_text: str | None = None) -> list[dict]:
             continue
         dev, mnt, fs = parts[0], parts[1].replace(r"\040", " "), parts[2]
         if fs in _PSEUDO_FS or mnt.startswith(("/proc", "/sys", "/dev", "/run")):
+            continue
+        if live_probe and not os.path.isdir(mnt):
             continue
         if dev in seen:
             continue

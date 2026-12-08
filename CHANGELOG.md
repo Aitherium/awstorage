@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.10.7] - 2026-12-03
+
+### Added
+
+- **awstorage**: `files.db.location` next to the catalog names where the file index was
+  moved; `default_index_path()` follows it on every call. A long-lived process started
+  before `AWSTORAGE_FILES_DB` was set no longer re-creates an empty index on the old drive
+  (#20034: a 13.9 GB `files.db` held C: under its 40 GiB floor for two months).
+- **awstorage**: `python -m awstorage.index_move --to DIR` moves the file index: WAL
+  checkpoint (refused while a writer is busy), copy, verify size + row count + seq, write
+  `files.db.location`, and only then delete the old copy. An existing destination index is
+  kept as `files.db.prev-<stamp>`; moving back home removes the pointer. The host reclaim
+  playbook's `move_index` step runs it when C: is critical.
+
+### Fixed
+
+- **awstorage**: `relocate plan` no longer hangs on the open-handle probe. It walked every
+  process's open files once PER SOURCE with no bound; on a loaded Windows host a 4-source
+  plan ran past 40 minutes. The probe now takes one snapshot shared by every source (60 s),
+  inside a budget (`AWSTORAGE_HANDLE_PROBE_BUDGET_S`, default 180 s); a probe that runs
+  out answers unknown (`null`), never 0.
+- **awstorage**: a corrupt `node_volumes` cell in `nodes_status()` is logged instead of
+  silently dropped; N818 names `ResyncRequired` / `BadPush` kept (public API).
+
 ## [0.10.6] - 2026-11-25
 
 ### Fixed

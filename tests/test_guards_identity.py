@@ -72,11 +72,13 @@ def test_whoami_order(tmp_path, monkeypatch):
 
 def test_posix_volume_parse(monkeypatch):
     text = ("/dev/sda1 / ext4 rw 0 0\nproc /proc proc rw 0 0\n"
+            "rootfs /init rootfs ro 0 0\n"
             "/dev/sdb1 /mnt/data\\040disk xfs rw 0 0\n/dev/sda1 /bind ext4 rw 0 0\n"
             "//nas/s /mnt/nas cifs rw 0 0\n")
     monkeypatch.setattr(identity, "_usage", lambda m: (100, 40))
     vols = {v["mount"]: v for v in identity._posix_volumes(text)}
     assert set(vols) == {"/", "/mnt/data disk", "/mnt/nas"}
+    assert "/init" not in vols
     assert vols["/mnt/nas"]["kind"] == "network"
     assert identity.list_volumes() is not None
 

@@ -69,9 +69,24 @@ from .classify import (
     classify_tree,
 )
 from .diff import diff_snapshots
+from .fleet_sync import (
+    DEFAULT_NEXUS_COLLECTION,
+    load_triage_report,
+    search_nexus_storage,
+    strata_archive_uri_for,
+    sync_triage_to_nexus,
+    sync_triage_to_strata,
+)
 from .graph import to_graph
 from .guards import Guards, is_sensitive
 from .identity import list_volumes, whoami
+from .ontology import (
+    SCHEMA_NAME as ONTOLOGY_SCHEMA_NAME,
+    build_sync_sql,
+    extract_storage_dataset,
+    render_ossie_yaml,
+    sync_to_postgres,
+)
 from .policy import (
     ApplyRefused,
     Proposal,
@@ -81,6 +96,17 @@ from .policy import (
     propose,
     purge_quarantine,
     revert,
+)
+from .prospect import (
+    RECOMMENDED_ACTIONS,
+    SEMANTIC_ENTITIES,
+    detect_cross_tree_duplicates,
+    inspect_tree_context,
+    make_openai_completer,
+    persist_triage,
+    prospect_catalogs,
+    prospect_path,
+    render_triage_markdown,
 )
 from .report import rank, summarize
 from .space import parse_floors, place, prune_shelf, watch_once
@@ -145,5 +171,25 @@ __all__ = [
     "place",
     "parse_floors",
     "prune_shelf",
+    "SEMANTIC_ENTITIES",
+    "RECOMMENDED_ACTIONS",
+    "inspect_tree_context",
+    "detect_cross_tree_duplicates",
+    "make_openai_completer",
+    "persist_triage",
+    "prospect_catalogs",
+    "prospect_path",
+    "render_triage_markdown",
+    "ONTOLOGY_SCHEMA_NAME",
+    "extract_storage_dataset",
+    "build_sync_sql",
+    "sync_to_postgres",
+    "render_ossie_yaml",
+    "DEFAULT_NEXUS_COLLECTION",
+    "strata_archive_uri_for",
+    "load_triage_report",
+    "sync_triage_to_strata",
+    "sync_triage_to_nexus",
+    "search_nexus_storage",
     "__version__",
 ]
