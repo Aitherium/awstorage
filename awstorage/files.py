@@ -102,6 +102,11 @@ DEFAULT_EXCLUDE_DIRS = frozenset({
     ".git", "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox",
     "$recycle.bin", "system volume information", ".awstorage-quarantine",
     ".dedup-quarantine", "proc", "sys", "dev", "run",
+    # Container overlayfs, WSL 9p cross-mounts, dependency trees & agent scratch
+    # (prevents multi-million-row / >100 GB SQLite index blowup on Linux/WSL hosts).
+    "containers", "overlay", "overlay-layers", "overlay-containers",
+    "mnt", "node_modules", ".venv", ".worktrees", ".gemini",
+    ".npm", ".cargo", ".rustup", "hostedtoolcache",
 })
 
 #: Indexed (real disk usage) but never HASHED: huge, always-open or always-changing.
