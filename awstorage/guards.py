@@ -106,6 +106,50 @@ def load_topology(path: str | os.PathLike | None) -> dict | None:
         return None
 
 
+_POSIX_OS_SYMLINKS = frozenset({
+    "/home", "/bin", "/sbin", "/lib", "/lib64", "/tmp", "/var", "/var/run",
+})
+
+
+def has_symlink_component(
+    path: str | os.PathLike,
+    *,
+    anchor: str | os.PathLike | None = None,
+) -> bool:
+    """Return True if path or any intermediate component below anchor is a symlink (lstat).
+
+    On immutable Linux systems (e.g. Fedora bootc / awnix), top-level OS symlinks like
+    ``/home -> /var/home`` are skipped when ``anchor`` is omitted; when ``anchor`` is
+    supplied, only components strictly below ``anchor`` are inspected.
+    """
+    raw = os.fspath(path)
+    if not raw:
+        return False
+    cur = Path(os.path.abspath(raw))
+    stop: Path | None = None
+    if anchor is not None:
+        stop = Path(os.path.abspath(os.fspath(anchor)))
+        try:
+            cur.relative_to(stop)
+        except ValueError:
+            stop = Path(os.path.realpath(os.fspath(anchor)))
+    while True:
+        if stop is not None and cur == stop:
+            return False
+        s_norm = norm(cur)
+        if stop is None and s_norm in _POSIX_OS_SYMLINKS:
+            return False
+        try:
+            if os.path.islink(cur):
+                return True
+        except OSError:
+            return False
+        parent = cur.parent
+        if parent == cur:
+            return False
+        cur = parent
+
+
 class Guards:
     """The never set, resolved once. `extra_roots` adds site-specific never roots."""
 
@@ -116,11 +160,20 @@ class Guards:
         self.never_roots = sorted(roots)
         self._roots_ci = [r.lower() for r in self.never_roots]
 
+    def contains_never_root(self, path: str) -> bool:
+        """True when ``path`` is a strict ancestor of any protected never root."""
+        p = norm(path)
+        pl = p.lower()
+        prefix = pl if pl.endswith("/") else pl + "/"
+        return any(r != pl and r.startswith(prefix) for r in self._roots_ci)
+
     def is_never(self, path: str) -> bool:
         p = norm(path)
         pl = p.lower()
         if any(pl == r or pl.startswith(r if r.endswith("/") else r + "/")
                for r in self._roots_ci):
+            return True
+        if self.contains_never_root(path):
             return True
         if any(m in pl + "/" for m in NEVER_PATH_CONTAINS):
             return True
@@ -132,10 +185,15 @@ class Guards:
         return any(p == r or p.startswith(r if r.endswith("/") else r + "/")
                    for r in self._roots_ci)
 
-    def refusal(self, path: str) -> str | None:
+    def refusal(self, path: str, *, check_symlinks: bool = True,
+                anchor: str | os.PathLike | None = None) -> str | None:
         """Why a manage/share/ingest action must refuse this path, or None."""
         if is_sensitive(path):
             return "sensitive path (credential or key material)"
+        if check_symlinks and has_symlink_component(path, anchor=anchor):
+            return "symlink component in path (refused for safety)"
+        if self.contains_never_root(path):
+            return "ancestor of a protected never-set root"
         if self.is_never(path):
             return "never-set path (live state, source, OS tree or node_modules)"
         return None

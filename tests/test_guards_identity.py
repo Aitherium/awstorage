@@ -158,3 +158,31 @@ def test_files_scan_all_volumes_skips_never_roots(monkeypatch, tmp_path, capsys)
         assert nm == 1  # ... but flagged never
     finally:
         db.close()
+
+
+def test_ancestor_of_never_root_and_intermediate_symlink_refused(tmp_path):
+    from awstorage.guards import has_symlink_component
+
+    protected = tmp_path / "workspace" / "live_data"
+    protected.mkdir(parents=True)
+    g = Guards(extra_roots=[str(protected)])
+
+    # Ancestor containing a protected never root must be refused for manage/delete
+    # while is_never_dir() still lets walkers descend into the parent.
+    parent = tmp_path / "workspace"
+    assert g.contains_never_root(str(parent))
+    assert g.is_never(str(parent))
+    assert "ancestor" in (g.refusal(str(parent)) or "")
+    assert not g.is_never_dir(str(parent))
+    assert g.is_never_dir(str(protected))
+
+    # Intermediate symlink below anchor is refused via lstat component walk.
+    real_dir = tmp_path / "real_cache"
+    real_dir.mkdir()
+    (real_dir / "item.bin").write_bytes(b"z")
+    link_dir = tmp_path / "link_cache"
+    link_dir.symlink_to(real_dir)
+    assert has_symlink_component(link_dir / "item.bin", anchor=tmp_path)
+    assert not has_symlink_component(real_dir / "item.bin", anchor=tmp_path)
+    assert "symlink" in (g.refusal(str(link_dir / "item.bin"), anchor=tmp_path) or "")
+    assert g.refusal(str(real_dir / "item.bin"), anchor=tmp_path) is None
