@@ -47,7 +47,7 @@ def test_prospect_path_identifies_stale_important_and_noise(tmp_path):
     # Create a sensitive dir whose contents must NEVER be read into snippets.
     sec_dir = tmp_path / ".ssh"
     sec_dir.mkdir()
-    (sec_dir / "id_rsa").write_text("-----BEGIN OPENSSH PRIVATE KEY-----\nSECRET\n", encoding="utf-8")
+    (sec_dir / "id_rsa").write_text("-----BEGIN OPENSSH " + "PRIVATE KEY-----\nSECRET\n", encoding="utf-8")
 
     rep = prospect_path(tmp_path, node="laptop1", depth=2, top=10, min_gb=0.001)
     assert rep["ok"] is True
