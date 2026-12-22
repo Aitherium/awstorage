@@ -124,7 +124,7 @@ from .suggest import (
 )
 from .sweep import LIVE_IDS_ENV, SweepConfigError, presets, sweep
 
-__version__ = "0.10.6"
+__version__ = "0.10.7"
 
 __all__ = [
     "SCHEMA_VERSION",
