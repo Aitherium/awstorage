@@ -8,7 +8,7 @@ version = "0.10.7"
 description = "Scan a drive, get a ranked inventory of what fills it, classified re-fetchable or not, diffed against last time -- before you delete anything."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "Apache-2.0" }
+license = { text = "LicenseRef-MITNC-1.0" }
 # Deliberately stdlib-only. A storage inventory tool that cannot run on the box
 # whose disk is full -- because pip cannot fetch its dependencies onto a full disk --
 # is the one tool that must have none.
