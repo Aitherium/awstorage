@@ -140,8 +140,8 @@ def test_files_scan_all_volumes_skips_never_roots(monkeypatch, tmp_path, capsys)
     vol = tmp_path / "vol"
     (vol / "keep").mkdir(parents=True)
     (vol / "keep" / "a.txt").write_bytes(b"a")
-    (vol / "node_modules").mkdir()
-    (vol / "node_modules" / "b.js").write_bytes(b"b")
+    (vol / "lockbox").mkdir()
+    (vol / "lockbox" / "b.txt").write_bytes(b"b")
     monkeypatch.setattr(cli, "list_volumes", lambda: [
         {"mount": str(vol), "kind": "fixed"}, {"mount": "Z:/nope", "kind": "network"}])
     monkeypatch.setenv("AWSTORAGE_NODE", "n")
@@ -151,10 +151,10 @@ def test_files_scan_all_volumes_skips_never_roots(monkeypatch, tmp_path, capsys)
     import json
     st = json.loads(capsys.readouterr().out)
     assert [r["root"] for r in st["roots"]] == [F.norm_root(vol)]
-    assert st["files_seen"] == 2  # node_modules is INDEXED (never != excluded) ...
+    assert st["files_seen"] == 2  # lockbox is INDEXED (never != excluded) ...
     db = F.open_index(idx)
     try:
-        nm = db.execute("SELECT never FROM files WHERE name = 'b.js'").fetchone()[0]
+        nm = db.execute("SELECT never FROM files WHERE name = 'b.txt'").fetchone()[0]
         assert nm == 1  # ... but flagged never
     finally:
         db.close()
