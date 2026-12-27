@@ -115,6 +115,7 @@ class GatewayClient:
 
     def _headers(self, with_session: bool = True) -> dict:
         headers = {
+            "User-Agent": f"awstorage/{__version__}",
             "MCP-Protocol-Version": PROTOCOL_VERSION,
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
