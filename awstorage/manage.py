@@ -876,7 +876,14 @@ def _quarantine_file(target: Path, roots: list[Path], pid: Optional[int], idx: i
     qdir = root / QUARANTINE_DIRNAME / f"{pid or 'adhoc'}-{idx}-{stamp}-{secrets.token_hex(3)}"
     qdir.mkdir(parents=True, exist_ok=False)
     try:
-        same = os.stat(qdir).st_dev == os.stat(target, follow_symlinks=False).st_dev
+        qdev = os.stat(qdir).st_dev
+        tdev = os.stat(target, follow_symlinks=False).st_dev
+        pdev = os.stat(target.parent).st_dev
+        # On Linux OverlayFS (containers/bootc), directories carry the overlay
+        # mount's st_dev while regular files carry the upper/lower layer's st_dev.
+        # Comparing directory-to-directory matches the mount; if target itself is a
+        # cross-mount single-file bind, os.replace() below still fails with EXDEV.
+        same = (qdev == tdev) or (qdev == pdev)
     except OSError as exc:
         shutil.rmtree(qdir, ignore_errors=True)
         raise _RefusalError("locked", f"{target}: {exc}") from exc

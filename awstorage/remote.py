@@ -46,6 +46,7 @@ from typing import Any, Iterable
 from . import __version__
 
 DEFAULT_GATEWAY_URL = os.environ.get("AWSTORAGE_GATEWAY", "http://127.0.0.1:8182/mcp")
+DEFAULT_GATEWAY_TIMEOUT_S = float(os.environ.get("AWSTORAGE_GATEWAY_TIMEOUT_S", "180"))
 DEFAULT_BEARER_FILE = Path.home() / ".aither" / "session-bearer"
 PROTOCOL_VERSION = "2025-06-18"
 
@@ -91,10 +92,10 @@ class GatewayClient:
     to nothing else, by design (see the package docstring)."""
 
     def __init__(self, base_url: str | None = None, bearer_file: Path | str | None = None,
-                 timeout_s: float = 60.0) -> None:
+                 timeout_s: float | None = None) -> None:
         self.base_url = (base_url or DEFAULT_GATEWAY_URL).rstrip("/")
         self.bearer_file = Path(bearer_file) if bearer_file else DEFAULT_BEARER_FILE
-        self.timeout_s = timeout_s
+        self.timeout_s = DEFAULT_GATEWAY_TIMEOUT_S if timeout_s is None else timeout_s
         self._session_id: str | None = None
         self._ctx = _ssl_context(self.base_url)
 
@@ -115,7 +116,6 @@ class GatewayClient:
 
     def _headers(self, with_session: bool = True) -> dict:
         headers = {
-            "User-Agent": f"awstorage/{__version__}",
             "MCP-Protocol-Version": PROTOCOL_VERSION,
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
