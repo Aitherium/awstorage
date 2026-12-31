@@ -621,14 +621,32 @@ def restore(path: str, client_for: Callable[[dict], Any], *, only: Optional[str]
     bucket = header["bucket"]
     out: Dict[str, Any] = {"stub": str(stub), "dest": dest_root, "files": 0, "bytes": 0,
                            "matched": 0, "failures": [], "ok": True}
+    import tempfile  # noqa: PLC0415
+
+    dest_root_real = Path(os.path.realpath(dest_root))
+    hex_chars = frozenset("0123456789abcdef")
     for rel, rec in sorted(recs.items()):
-        dest = Path(dest_root) / rel
         out["files"] += 1
+        tmp: Optional[Path] = None
         try:
+            rel_s = str(rel or "")
+            segs = rel_s.split("/")
+            if (not rel_s or rel_s.startswith("/") or "\\" in rel_s
+                    or "\x00" in rel_s or any(s in ("", ".", "..") or ":" in s for s in segs)):
+                raise OffloadError(f"{rel!r} resolves outside {dest_root}")
+            dest = Path(dest_root) / Path(*segs)
             if os.path.commonpath([os.path.abspath(dest), dest_root]) != dest_root:
                 raise OffloadError(f"{rel!r} resolves outside {dest_root}")
+            if dest.is_symlink():
+                raise OffloadError(f"{dest} is a symlink; refusing to overwrite")
+            dest_real = Path(os.path.realpath(dest))
+            if dest_real == dest_root_real or not dest_real.is_relative_to(dest_root_real):
+                raise OffloadError(f"{rel!r} resolves via link outside {dest_root}")
+            want_sha = str(rec.get("sha256") or "").lower()
+            if len(want_sha) != 64 or any(c not in hex_chars for c in want_sha):
+                raise OffloadError(f"{rel!r} has invalid manifest sha256 {rec.get('sha256')!r}")
             if dest.exists():
-                if _sha256_file(dest) == rec["sha256"]:
+                if _sha256_file(dest) == want_sha:
                     out["matched"] += 1
                     log(f"  present {rel}  sha256 already matches")
                     continue
@@ -636,27 +654,32 @@ def restore(path: str, client_for: Callable[[dict], Any], *, only: Optional[str]
                     raise OffloadError(f"{dest} exists and differs from the offloaded copy "
                                        "(a newer local file?); --force to overwrite")
             dest.parent.mkdir(parents=True, exist_ok=True)
-            tmp = Path(str(dest) + ".awrestore.part")
+            fd, tmp_str = tempfile.mkstemp(dir=str(dest.parent), prefix=".awrestore-")
+            tmp = Path(tmp_str)
             h = hashlib.sha256()
             kw: Dict[str, Any] = {"Bucket": bucket, "Key": rec["key"]}
             if rec.get("version_id"):
                 kw["VersionId"] = rec["version_id"]
-            body = client.get_object(**kw)["Body"]
-            with open(tmp, "wb") as f:
+            with os.fdopen(fd, "wb") as f:
+                body = client.get_object(**kw)["Body"]
                 for chunk in iter(lambda: body.read(8 * MiB), b""):
                     h.update(chunk)
                     f.write(chunk)
-            if h.hexdigest() != rec["sha256"]:
-                tmp.unlink()
+                f.flush()
+                os.fsync(f.fileno())
+            if h.hexdigest() != want_sha:
                 raise OffloadError(f"sha256 {h.hexdigest()[:12]} != manifest "
-                                   f"{rec['sha256'][:12]}")
+                                   f"{want_sha[:12]}")
             os.replace(tmp, dest)
+            tmp = None
             if rec.get("mtime_ns"):
                 os.utime(dest, ns=(rec["mtime_ns"], rec["mtime_ns"]))
             out["matched"] += 1
             out["bytes"] += rec["size"]
-            log(f"  restored {rel}  sha256 {rec['sha256'][:16]} matched")
+            log(f"  restored {rel}  sha256 {want_sha[:16]} matched")
         except Exception as exc:  # noqa: BLE001 -- per-file, reported
+            if tmp is not None:
+                tmp.unlink(missing_ok=True)
             out["ok"] = False
             out["failures"].append({"rel": rel, "error": f"{type(exc).__name__}: {exc}"})
             log(f"  FAIL {rel}: {exc}")

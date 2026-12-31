@@ -323,6 +323,11 @@ class GitHub:
         return set(self.gh.release_assets(repo, tag))
 
     def get_file(self, repo: str, path: str) -> str | None:
+        if hasattr(self.gh, "get_file"):
+            try:
+                return self.gh.get_file(repo, path)
+            except Exception as exc:  # noqa: BLE001
+                raise InventoryError(f"gh contents/{path}: {exc}") from exc
         if self.gh.backend() == "api":
             from awrtifact import ghapi  # noqa: PLC0415
             got = ghapi.get_file(repo, path)
@@ -340,9 +345,15 @@ class GitHub:
 
     def delete_release(self, repo: str, tag: str) -> None:
         """Delete one release AND its tag (retention). Raises on failure."""
+        if hasattr(self.gh, "delete_release"):
+            try:
+                self.gh.delete_release(repo, tag, cleanup_tag=True)
+            except Exception as exc:  # noqa: BLE001
+                raise InventoryError(f"gh release delete {tag}: {exc}") from exc
+            return
         if self.gh.backend() == "api":
             from awrtifact import ghapi  # noqa: PLC0415
-            rel = ghapi._release(repo, tag)  # noqa: SLF001 - awrtifact has no delete yet
+            rel = ghapi._release(repo, tag)  # noqa: SLF001 - fallback for older awrtifact
             if rel is None:
                 return
             ghapi._request("DELETE", f"{ghapi.API}/repos/{repo}/releases/{rel['id']}")  # noqa: SLF001
@@ -694,7 +705,8 @@ def pull(*, node: str, repo: str, gh: Any, key: str | None = None,
         except ValueError as exc:
             raise RefusedError(f"{tag}/{MANIFEST_NAME} is not JSON: {exc}") from exc
         art = str(man.get("artifact") or "")
-        if not art or "/" in art or "\\" in art or art in (SEAL_NAME, MANIFEST_NAME):
+        if (not art or "/" in art or "\\" in art or "\x00" in art
+                or art in (".", "..", SEAL_NAME, MANIFEST_NAME) or art.startswith(".")):
             raise RefusedError(f"{tag}/{MANIFEST_NAME} names no usable artifact")
         smn = f"{art}.manifest.json"
         gh.download(repo, tag, smn, parts / smn)

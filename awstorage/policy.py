@@ -331,6 +331,9 @@ def apply(
             return {**base, "outcome": "dry-run", "detail": "would call engine prune"}
         return {**base, "outcome": "applied", "detail": engine_prune_hook(target)}
     if p.action == "compress":
+        if is_link(target) or contains_link(target):
+            refuse(f"{p.path} is or contains a symlink/junction; refusing to compress "
+                   "(archiving would dereference the link target)")
         if dry_run:
             return {**base, "outcome": "dry-run", "detail": "would compress in place"}
         archive = shutil.make_archive(str(target) + ".awstorage", "gztar", root_dir=str(target))

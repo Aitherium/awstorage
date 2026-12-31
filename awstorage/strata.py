@@ -296,6 +296,8 @@ def split_virtual(strata_path: str) -> Tuple[str, str]:
     tier, _, rel = p[len("aither://"):].partition("/")
     if tier not in TIERS or not rel:
         raise ValueError(f"{strata_path!r}: tier must be one of {TIERS} and a path given")
+    if "\\" in rel or "\x00" in rel or any(seg in ("", ".", "..") for seg in rel.split("/")):
+        raise ValueError(f"{strata_path!r}: path contains unsafe traversal or control segments")
     return tier, rel
 
 

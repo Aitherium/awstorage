@@ -400,8 +400,9 @@ def volume_key(p: str) -> str:
     if os.name == "nt":
         drive = os.path.splitdrive(anc)[0]
         return drive.upper() if drive else anc
+    probe = anc if os.path.isdir(anc) else (os.path.dirname(anc) or anc)
     try:
-        return f"dev:{os.stat(anc).st_dev}"
+        return f"dev:{os.stat(probe).st_dev}"
     except OSError:
         return anc
 
